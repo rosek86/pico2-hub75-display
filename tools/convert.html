@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Image to C RGB Array (64x64)</title>
+  <style>
+    body {
+      font-family: sans-serif;
+      margin: 20px;
+    }
+    canvas {
+      border: 1px solid #ccc;
+      margin: 10px;
+    }
+    #preview-container {
+      display: flex;
+      flex-direction: row;
+      align-items: flex-start;
+      gap: 20px;
+      margin-bottom: 20px;
+    }
+    .preview-block {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .preview-block span {
+      margin-top: 5px;
+      font-size: 0.9rem;
+      color: #555;
+    }
+    #scaledCanvas {
+      /* Show scaled image as big pixels */
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+    textarea {
+      width: 100%;
+      height: 300px;
+      font-family: monospace;
+      font-size: 10px;
+      white-space: pre;
+    }
+  </style>
+</head>
+<body>
+  <h1>Image → C RGB array (64x64)</h1>
+
+  <p>
+    Select an image (PNG/JPG). It will be scaled to 64×64,
+    shown below, and converted to:
+    <code>static const rgb8_t image_64x64[64][64]</code>.
+  </p>
+
+  <input type="file" id="fileInput" accept="image/*" />
+
+  <div id="preview-container">
+    <div class="preview-block">
+      <canvas id="originalCanvas"></canvas>
+      <span>Original image (scaled to fit)</span>
+    </div>
+    <div class="preview-block">
+      <canvas id="scaledCanvas" width="256" height="256"></canvas>
+      <span>Scaled 64×64 (preview ×4)</span>
+    </div>
+  </div>
+
+  <h2>C array output</h2>
+  <textarea id="output" readonly></textarea>
+
+  <!-- Hidden working canvas for exact 64×64 processing -->
+  <canvas id="workCanvas" width="64" height="64" style="display:none;"></canvas>
+
+  <script>
+    // C struct type used in output:
+    // typedef struct { uint8_t r; uint8_t g; uint8_t b; } rgb8_t;
+
+    const fileInput = document.getElementById("fileInput");
+    const output = document.getElementById("output");
+
+    const originalCanvas = document.getElementById("originalCanvas");
+    const originalCtx = originalCanvas.getContext("2d");
+
+    const scaledCanvas = document.getElementById("scaledCanvas");
+    const scaledCtx = scaledCanvas.getContext("2d");
+
+    const workCanvas = document.getElementById("workCanvas");
+    const workCtx = workCanvas.getContext("2d");
+
+    fileInput.addEventListener("change", handleFile, false);
+
+    function handleFile(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      const img = new Image();
+      img.onload = () => {
+        showOriginal(img);
+        processTo64x64(img);
+      };
+      img.onerror = () => {
+        alert("Failed to load image");
+      };
+      img.src = URL.createObjectURL(file);
+    }
+
+    function showOriginal(img) {
+      // Fit original image into max 256x256 canvas while preserving aspect ratio
+      const maxSize = 256;
+      let w = img.width;
+      let h = img.height;
+
+      const scale = Math.min(maxSize / w, maxSize / h, 1);
+      w = Math.floor(w * scale);
+      h = Math.floor(h * scale);
+
+      originalCanvas.width = w;
+      originalCanvas.height = h;
+
+      originalCtx.clearRect(0, 0, w, h);
+      originalCtx.drawImage(img, 0, 0, w, h);
+    }
+
+    function processTo64x64(img) {
+      const target = 64;
+
+      // Wyczyszczenie roboczego canvasu
+      workCtx.clearRect(0, 0, target, target);
+
+      // Skalowanie: największy wymiar → 64, aspect ratio zachowane
+      const scale = target / Math.max(img.width, img.height);
+      const newW = Math.floor(img.width * scale);
+      const newH = Math.floor(img.height * scale);
+
+      // Centrowanie z letterboxem
+      const offsetX = Math.floor((target - newW) / 2);
+      const offsetY = Math.floor((target - newH) / 2);
+
+      // Tło (np. czarne)
+      workCtx.fillStyle = "black";
+      workCtx.fillRect(0, 0, target, target);
+
+      // Rysujemy przeskalowany obraz tak, żeby cały się zmieścił
+      workCtx.drawImage(
+        img,
+        0, 0, img.width, img.height,
+        offsetX, offsetY, newW, newH
+      );
+
+      // Podgląd ×4
+      const previewSize = 256;
+      scaledCtx.clearRect(0, 0, previewSize, previewSize);
+      scaledCtx.imageSmoothingEnabled = false;
+      scaledCtx.drawImage(
+        workCanvas,
+        0, 0, target, target,
+        0, 0, previewSize, previewSize
+      );
+
+      // Generowanie tablicy C 64×64
+      const imageData = workCtx.getImageData(0, 0, target, target);
+      const data = imageData.data;
+
+      let lines = [];
+      lines.push("#include <stdint.h>");
+      lines.push("typedef struct { uint8_t r, g, b; } rgb8_t;");
+      lines.push("");
+      lines.push("static const rgb8_t image_64x64[64][64] = {");
+
+      for (let y = 0; y < target; y++) {
+        let row = "  { ";
+        for (let x = 0; x < target; x++) {
+          const idx = (y * target + x) * 4;
+          const r = data[idx + 0];
+          const g = data[idx + 1];
+          const b = data[idx + 2];
+          row += `{${r},${g},${b}}`;
+          if (x < target - 1) row += ", ";
+        }
+        row += " },";
+        lines.push(row);
+      }
+
+      lines.push("};");
+      output.value = lines.join("\n");
+    }
+  </script>
+</body>
+</html>
